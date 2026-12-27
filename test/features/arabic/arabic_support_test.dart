@@ -167,19 +167,23 @@ void main() {
           child: const DysgraphiaApp(),
         ),
       );
-      // Let splash timer settle into onboarding.
+      // Let splash timer settle into onboarding (starts in Arabic by default).
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome to Khatty!'), findsOneWidget);
+      expect(find.text('أهلاً بك في خطي!'), findsOneWidget);
+      final arDir = Directionality.of(
+        tester.element(find.byType(OnboardingFlowPage)),
+      );
+      expect(arDir, TextDirection.rtl);
 
       await tester.tap(find.byKey(const Key('language-toggle')));
       await tester.pumpAndSettle();
 
-      expect(find.text('أهلاً بك في خطي!'), findsOneWidget);
-      final dir = Directionality.of(
+      expect(find.text('Welcome to Khatty!'), findsOneWidget);
+      final enDir = Directionality.of(
         tester.element(find.byType(OnboardingFlowPage)),
       );
-      expect(dir, TextDirection.rtl);
+      expect(enDir, TextDirection.ltr);
     });
 
     testWidgets(

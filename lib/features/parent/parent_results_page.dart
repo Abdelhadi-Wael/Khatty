@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../core/i18n/l10n.dart';
 import '../../core/models/history.dart';
@@ -12,8 +11,12 @@ import '../../core/state/app_data.dart';
 import '../../core/theme/khatty_theme.dart';
 import '../../core/widgets/khatty_chrome.dart';
 import '../../core/widgets/khatty_components.dart';
+import '../assessment/assessment_report_page.dart';
+import '../assessment/initial_assessment_page.dart';
 import '../export/drawing_exporter.dart';
+import '../export/report_actions.dart';
 import 'ai_screening_card.dart';
+import 'ai_screening_client.dart';
 import 'handwriting_summary.dart';
 import 'report_pdf.dart';
 
@@ -32,24 +35,263 @@ class ParentResultsPage extends ConsumerWidget {
   Future<void> _showReportDialog(
     BuildContext context,
     Profile profile,
+    History history,
     HandwritingSummary summary,
   ) async {
     final l = context.l10n;
     final report = summary.toTextReport(profile);
+    final aiScreening = const AiScreeningClient().analyzeSync(history);
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l.t('Progress report', 'تقرير التقدّم')),
         content: SizedBox(
-          width: 440,
+          width: 480,
           child: SingleChildScrollView(
-            child: SelectableText(
-              report,
-              key: const Key('parent-report-text'),
-              style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
-                fontFamily: l.isAr ? KhattyTheme.fontFamily : 'monospace',
-                fontSize: 12.5,
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: KhattyColors.surfaceApp,
+                    borderRadius: BorderRadius.circular(KhattyRadii.card),
+                    border: Border.all(color: KhattyColors.surfaceBorder),
+                  ),
+                  child: SelectableText(
+                    report,
+                    key: const Key('parent-report-text'),
+                    style: Theme.of(dialogContext).textTheme.bodyMedium
+                        ?.copyWith(
+                          fontFamily: l.isAr
+                              ? KhattyTheme.fontFamily
+                              : 'monospace',
+                          fontSize: 12.5,
+                        ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('copy-report-button'),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: report));
+                        if (!dialogContext.mounted) return;
+                        ScaffoldMessenger.of(dialogContext)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l.t(
+                                  'Report copied to clipboard',
+                                  'تم نسخ التقرير',
+                                ),
+                              ),
+                            ),
+                          );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: Text(l.t('Copy', 'نسخ')),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('save-report-button'),
+                      onPressed: () async {
+                        final stem = DrawingExporter.fileStem(
+                          'report_${profile.researchCode ?? profile.name}',
+                          DateTime.now(),
+                        );
+                        try {
+                          final saved = await exportReportText(
+                            stem: stem,
+                            content: report,
+                            exporter: exporter,
+                          );
+                          if (!dialogContext.mounted) return;
+                          Navigator.of(dialogContext).pop();
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isWebExport
+                                      ? l.t(
+                                          'Downloaded $saved',
+                                          'تم تنزيل الملف $saved',
+                                        )
+                                      : l.t(
+                                          'Report saved to $saved',
+                                          'تم حفظ التقرير في $saved',
+                                        ),
+                                ),
+                              ),
+                            );
+                        } catch (e) {
+                          if (!dialogContext.mounted) return;
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l.t(
+                                  'Could not save report: $e',
+                                  'تعذّر حفظ التقرير: $e',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.description_outlined, size: 18),
+                      label: Text(l.t('Save TXT', 'حفظ نص')),
+                    ),
+                    if (isWebExport && exporter == null)
+                      OutlinedButton.icon(
+                        key: const Key('print-pdf-button'),
+                        onPressed: () async {
+                          final stem = DrawingExporter.fileStem(
+                            'report_${profile.researchCode ?? profile.name}',
+                            DateTime.now(),
+                          );
+                          try {
+                            final bytes = await buildParentReportPdf(
+                              profile,
+                              summary,
+                              aiScreening: aiScreening,
+                            );
+                            await openPdfForPrint(bytes, stem: stem);
+                          } catch (e) {
+                            if (!dialogContext.mounted) return;
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  l.t(
+                                    'Could not open PDF: $e',
+                                    'تعذّر فتح PDF للطباعة: $e',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.print_outlined, size: 18),
+                        label: Text(l.t('Print PDF', 'طباعة PDF')),
+                      ),
+                    FilledButton.icon(
+                      key: const Key('save-pdf-button'),
+                      onPressed: () async {
+                        final stem = DrawingExporter.fileStem(
+                          'report_${profile.researchCode ?? profile.name}',
+                          DateTime.now(),
+                        );
+                        try {
+                          final bytes = await buildParentReportPdf(
+                            profile,
+                            summary,
+                            aiScreening: aiScreening,
+                          );
+                          final saved = await exportReportPdf(
+                            stem: stem,
+                            bytes: bytes,
+                            exporter: exporter,
+                          );
+                          if (!dialogContext.mounted) return;
+                          Navigator.of(dialogContext).pop();
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isWebExport
+                                      ? l.t(
+                                          'Downloaded $saved',
+                                          'تم تنزيل ملف PDF: $saved',
+                                        )
+                                      : l.t(
+                                          'PDF saved to $saved',
+                                          'تم حفظ ملف PDF في $saved',
+                                        ),
+                                ),
+                              ),
+                            );
+                        } catch (e) {
+                          if (!dialogContext.mounted) return;
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l.t(
+                                  'Could not save PDF: $e',
+                                  'تعذّر حفظ ملف PDF: $e',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      label: Text(l.t('Save PDF', 'حفظ PDF')),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('share-pdf-button'),
+                      onPressed: () async {
+                        final stem = DrawingExporter.fileStem(
+                          'report_${profile.researchCode ?? profile.name}',
+                          DateTime.now(),
+                        );
+                        try {
+                          final bytes = await buildParentReportPdf(
+                            profile,
+                            summary,
+                            aiScreening: aiScreening,
+                          );
+                          final shared = await shareReportPdf(
+                            stem: stem,
+                            bytes: bytes,
+                            subject: l.t(
+                              "${profile.name}'s Khatty Progress Report",
+                              'تقرير تقدّم ${profile.name} في خطي',
+                            ),
+                            text: l.t(
+                              'Handwriting progress summary from Khatty.',
+                              'ملخص تقدّم الخط من تطبيق خطي.',
+                            ),
+                            exporter: exporter,
+                          );
+                          if (!dialogContext.mounted) return;
+                          if (!shared) {
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  l.t(
+                                    'PDF downloaded for sharing.',
+                                    'تم تنزيل ملف PDF لمشاركته.',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (!dialogContext.mounted) return;
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l.t(
+                                  'Could not share PDF: $e',
+                                  'تعذّر مشاركة ملف PDF: $e',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                      label: Text(l.t('Share', 'مشاركة')),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
@@ -57,136 +299,6 @@ class ParentResultsPage extends ConsumerWidget {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: Text(l.close),
-          ),
-          OutlinedButton.icon(
-            key: const Key('copy-report-button'),
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: report));
-              if (!dialogContext.mounted) return;
-              ScaffoldMessenger.of(dialogContext).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    l.t('Report copied to clipboard', 'تم نسخ التقرير'),
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.copy_rounded, size: 18),
-            label: Text(l.t('Copy', 'نسخ')),
-          ),
-          FilledButton.icon(
-            key: const Key('save-report-button'),
-            onPressed: () async {
-              final exp = exporter ?? DrawingExporter();
-              final stem = DrawingExporter.fileStem(
-                'report_${profile.researchCode ?? profile.name}',
-                DateTime.now(),
-              );
-              try {
-                final file = await exp.saveText(stem, report);
-                if (!dialogContext.mounted) return;
-                Navigator.of(dialogContext).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.t(
-                        'Report saved to ${file.path}',
-                        'تم حفظ التقرير في ${file.path}',
-                      ),
-                    ),
-                  ),
-                );
-              } catch (e) {
-                if (!dialogContext.mounted) return;
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.t('Could not save report: $e', 'تعذّر حفظ التقرير: $e'),
-                    ),
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.description_outlined, size: 18),
-            label: Text(l.t('Save TXT', 'حفظ نص')),
-          ),
-          FilledButton.icon(
-            key: const Key('save-pdf-button'),
-            onPressed: () async {
-              final exp = exporter ?? DrawingExporter();
-              final stem = DrawingExporter.fileStem(
-                'report_${profile.researchCode ?? profile.name}',
-                DateTime.now(),
-              );
-              try {
-                final bytes = await buildParentReportPdf(profile, summary);
-                final file = await exp.saveBytes(stem, 'pdf', bytes);
-                if (!dialogContext.mounted) return;
-                Navigator.of(dialogContext).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.t(
-                        'PDF saved to ${file.path}',
-                        'تم حفظ ملف PDF في ${file.path}',
-                      ),
-                    ),
-                  ),
-                );
-              } catch (e) {
-                if (!dialogContext.mounted) return;
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.t('Could not save PDF: $e', 'تعذّر حفظ ملف PDF: $e'),
-                    ),
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-            label: Text(l.t('Save PDF', 'حفظ PDF')),
-          ),
-          OutlinedButton.icon(
-            key: const Key('share-pdf-button'),
-            onPressed: () async {
-              final exp = exporter ?? DrawingExporter();
-              final stem = DrawingExporter.fileStem(
-                'report_${profile.researchCode ?? profile.name}',
-                DateTime.now(),
-              );
-              try {
-                final bytes = await buildParentReportPdf(profile, summary);
-                final file = await exp.saveBytes(stem, 'pdf', bytes);
-                await SharePlus.instance.share(
-                  ShareParams(
-                    files: [XFile(file.path)],
-                    subject: l.t(
-                      "${profile.name}'s Khatty Progress Report",
-                      'تقرير تقدّم ${profile.name} في خطي',
-                    ),
-                    text: l.t(
-                      'Handwriting progress summary from Khatty.',
-                      'ملخص تقدّم الخط من تطبيق خطي.',
-                    ),
-                  ),
-                );
-              } catch (e) {
-                if (!dialogContext.mounted) return;
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      l.t(
-                        'Could not open share sheet: $e',
-                        'تعذّر فتح نافذة المشاركة: $e',
-                      ),
-                    ),
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.share_outlined, size: 18),
-            label: Text(l.t('Share', 'مشاركة')),
           ),
         ],
       ),
@@ -774,6 +886,82 @@ class ParentResultsPage extends ConsumerWidget {
                     // AI Motor Screening Card (offline)
                     AiScreeningCard(history: h),
                     const SizedBox(height: 14),
+                    // Initial Assessment Hub card
+                    KhattyPastelCard(
+                      background: KhattyColors.pastelLavender,
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: KhattyColors.surfaceCard,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.assignment_outlined,
+                              color: KhattyColors.pastelLavenderStrong,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l.t('Initial assessment', 'التقييم الأولي'),
+                                  style: text.titleSmall?.copyWith(
+                                    color: KhattyColors.childInk,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  l.t(
+                                    'Basic info, medical & general questions, and writing check.',
+                                    'المعلومات الأساسية، الأسئلة الطبية والعامة، واختبار الكتابة.',
+                                  ),
+                                  style: text.bodySmall?.copyWith(
+                                    color: KhattyColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (p.assessment.isSubmitted)
+                            FilledButton(
+                              key: const Key('results-view-assessment-report'),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      AssessmentReportPage(profile: p),
+                                ),
+                              ),
+                              child: Text(l.t('View report', 'عرض التقرير')),
+                            )
+                          else
+                            FilledButton(
+                              key: const Key('results-start-assessment'),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      InitialAssessmentPage(profile: p),
+                                ),
+                              ),
+                              child: Text(
+                                p.assessment.completedSteps > 0
+                                    ? l.t(
+                                        'Continue (${p.assessment.completedSteps}/4)',
+                                        'متابعة (${p.assessment.completedSteps}/4)',
+                                      )
+                                    : l.start,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     // Middle row: Practice Time Bar Chart + Activities Pie
                     if (isWide)
                       Row(
@@ -849,7 +1037,7 @@ class ParentResultsPage extends ConsumerWidget {
                           FilledButton(
                             key: const Key('export-parent-report'),
                             onPressed: () =>
-                                _showReportDialog(context, p, summary),
+                                _showReportDialog(context, p, h, summary),
                             child: Text(l.t('Export', 'تصدير')),
                           ),
                         ],

@@ -6,6 +6,16 @@ import 'package:dysgraphia_app/core/models/guide_geometry.dart';
 import 'package:dysgraphia_app/core/models/profile.dart';
 import 'package:dysgraphia_app/core/models/stroke.dart';
 import 'package:dysgraphia_app/core/state/app_data.dart';
+import 'package:dysgraphia_app/features/assessment/assessment_models.dart';
+import 'package:dysgraphia_app/features/assessment/assessment_review_page.dart';
+import 'package:dysgraphia_app/features/assessment/assessment_writing_page.dart';
+import 'package:dysgraphia_app/features/assessment/basic_info_page.dart';
+import 'package:dysgraphia_app/features/assessment/initial_assessment_page.dart';
+import 'package:dysgraphia_app/features/assessment/questionnaire_page.dart';
+import 'package:dysgraphia_app/features/auth/auth_page.dart';
+import 'package:dysgraphia_app/features/auth/forgot_password_page.dart';
+import 'package:dysgraphia_app/features/auth/reset_password_page.dart';
+import 'package:dysgraphia_app/features/auth/verify_email_page.dart';
 import 'package:dysgraphia_app/features/dev/dev_tools_page.dart';
 import 'package:dysgraphia_app/features/exercises/trace/trace_view.dart';
 import 'package:dysgraphia_app/features/fingers/finger_game_page.dart';
@@ -92,6 +102,27 @@ void main() {
   final screens = <String, Widget Function()>{
     'splash': () => const SplashPage(),
     'onboarding': () => const OnboardingFlowPage(),
+    'auth': () => const AuthPage(),
+    'auth register': () => const AuthPage(initialTab: AuthTab.register),
+    'verify email': () => const VerifyEmailPage(email: 'parent@example.com'),
+    'forgot password': () => const ForgotPasswordPage(),
+    'reset password': () => const ResetPasswordPage(),
+    'initial assessment': () => InitialAssessmentPage(profile: sami),
+    'basic info': () => BasicInfoPage(profile: sami),
+    'medical questionnaire': () => const QuestionnairePage(
+      title: 'Medical information',
+      questions: AssessmentQuestionBank.medicalQuestions,
+    ),
+    'general questionnaire': () => const QuestionnairePage(
+      title: 'General questions',
+      questions: AssessmentQuestionBank.generalQuestions,
+    ),
+    'assessment writing': () => const AssessmentWritingPage(enableTimer: false),
+    'assessment review': () => AssessmentReviewPage(
+      profile: sami,
+      onFinished: () {},
+      reviewDuration: Duration.zero,
+    ),
     'consent': () => ConsentPage(onAgree: () {}, onBack: () {}),
     'hand over': () =>
         HandOverPage(profile: sami, onStart: () {}, onBack: () {}),

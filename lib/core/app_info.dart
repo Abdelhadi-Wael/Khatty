@@ -7,6 +7,6 @@ abstract final class AppInfo {
       'Guided handwriting practice and progress tracking designed for '
       'children, including learners with dysgraphia.';
   static const privacySummary =
-      'All profiles and practice history stay stored locally on this device '
-      'unless you choose to export a progress report.';
+      'Your profiles, initial assessment answers, and practice history are '
+      'saved to your Khatty account so you can continue anytime.';
 }

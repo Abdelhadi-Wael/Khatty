@@ -16,11 +16,13 @@ class HandOverPage extends StatelessWidget {
     required this.profile,
     required this.onStart,
     this.onBack,
+    this.onViewReport,
   });
 
   final Profile profile;
   final VoidCallback onStart;
   final VoidCallback? onBack;
+  final VoidCallback? onViewReport;
 
   @override
   Widget build(BuildContext context) {
@@ -150,6 +152,17 @@ class HandOverPage extends StatelessWidget {
                   ),
                   child: Text(l.t("Ready, let's start!", 'جاهز، لنبدأ!')),
                 ),
+                if (onViewReport != null) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    key: const Key('handover-view-report'),
+                    onPressed: onViewReport,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                    ),
+                    child: Text(l.t('View report', 'عرض التقرير')),
+                  ),
+                ],
                 if (onBack != null) ...[
                   const SizedBox(height: 10),
                   OutlinedButton(

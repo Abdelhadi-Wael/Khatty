@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/user.js";
 import RefreshToken from "../models/refreshToken.js";
-import { getRandomToken, hash } from "./helpers.js";
+import { getJwtSecret, getRandomToken, hash } from "./helpers.js";
 
 const ACCESS_TOKEN_TTL = "15m";
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -18,7 +18,7 @@ const cookieOptions = {
 };
 
 function signAccessToken(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, process.env.JWT_SECRET, {
+  return jwt.sign({ sub: user._id.toString(), role: user.role }, getJwtSecret(), {
     expiresIn: ACCESS_TOKEN_TTL,
   });
 }
@@ -32,22 +32,33 @@ async function sendTokens(res, user) {
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
   });
 
-  res.cookie(REFRESH_COOKIE, refreshToken, { ...cookieOptions, maxAge: REFRESH_TOKEN_TTL_MS });
+  res.cookie(REFRESH_COOKIE, refreshToken, {
+    ...cookieOptions,
+    maxAge: REFRESH_TOKEN_TTL_MS,
+  });
 
   return res.status(200).json({
     accessToken: signAccessToken(user),
-    user: { id: user._id, username: user.username, email: user.email, role: user.role },
+    user: {
+      id: user._id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      consentAccepted: Boolean(user.consentAccepted),
+    },
   });
 }
 
 export async function login(req, res) {
-  const { email, password } = req.body ?? {};
+  const rawEmail = req.body?.email;
+  const password = req.body?.password;
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
 
   if (!email || !password) {
     return res.status(400).json({ message: "Email and password are required." });
   }
 
-  const user = await User.findOne({ email: String(email).toLowerCase() });
+  const user = await User.findOne({ email });
   const passwordOk = user && (await bcrypt.compare(String(password), user.password));
 
   if (!passwordOk) {
@@ -55,7 +66,9 @@ export async function login(req, res) {
   }
 
   if (!user.isVerified) {
-    return res.status(403).json({ message: "Please verify your email before logging in." });
+    return res
+      .status(403)
+      .json({ message: "Please verify your email before logging in." });
   }
 
   return sendTokens(res, user);

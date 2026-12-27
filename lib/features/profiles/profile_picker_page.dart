@@ -8,11 +8,10 @@ import '../../core/theme/khatty_theme.dart';
 import '../../core/widgets/khatty_components.dart';
 import '../../core/widgets/khatty_mascot.dart';
 import '../../core/widgets/parent_gate.dart';
-import '../onboarding/onboarding_flow_page.dart';
 import 'profile_avatar.dart';
 import 'profile_form_page.dart';
 
-/// "Who's practising?" Shown when there is more than one profile.
+/// "Who's practising?" Shown when switching, adding, or managing learners.
 class ProfilePickerPage extends ConsumerStatefulWidget {
   const ProfilePickerPage({super.key, required this.profiles});
 
@@ -40,8 +39,8 @@ class _ProfilePickerPageState extends ConsumerState<ProfilePickerPage> {
         content: Text(
           l.t(
             'This removes the profile and all of its practice history from '
-                'this device. Exported files are kept. This cannot be undone.',
-            'سيؤدي هذا إلى حذف الملف وسجل التمرين بالكامل من هذا الجهاز. تبقى الملفات المصدّرة محفوظة ولا يمكن التراجع.',
+                'your account. Exported files are kept. This cannot be undone.',
+            'سيؤدي هذا إلى حذف الملف وسجل التمرين بالكامل من حسابك. تبقى الملفات المصدّرة محفوظة ولا يمكن التراجع.',
           ),
         ),
         actions: [
@@ -173,7 +172,7 @@ class _ProfilePickerPageState extends ConsumerState<ProfilePickerPage> {
                             background: KhattyColors.primarySoft,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => const OnboardingFlowPage(),
+                                builder: (_) => const ProfileFormPage(),
                               ),
                             ),
                             child: Column(

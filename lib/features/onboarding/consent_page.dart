@@ -56,9 +56,9 @@ class ConsentPage extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             l.t(
-                              'We only keep what is needed on this device, and '
+                              'We only keep what is needed in your account and on this device, and '
                                   'you can delete it anytime.',
-                              'نحتفظ فقط بما يلزم على هذا الجهاز، ويمكنك حذفه في أي وقت.',
+                              'نحتفظ فقط بما يلزم في حسابك وعلى هذا الجهاز، ويمكنك حذفه في أي وقت.',
                             ),
                             style: text.bodyMedium?.copyWith(
                               color: KhattyColors.textMuted,
@@ -106,9 +106,9 @@ class ConsentPage extends StatelessWidget {
                         iconColor: KhattyColors.pastelLavenderStrong,
                         title: l.t('Who can see it', 'من يمكنه رؤيتها'),
                         body: l.t(
-                          'Only people using this device, unless a parent '
+                          'Only your signed-in account, unless a parent '
                               'chooses to export a summary report.',
-                          'فقط من يستخدم هذا الجهاز، إلا إذا اختار ولي الأمر تصدير تقرير.',
+                          'فقط عبر حسابك المسجّل، إلا إذا اختار ولي الأمر تصدير تقرير.',
                         ),
                       ),
                       const Divider(height: 24),
