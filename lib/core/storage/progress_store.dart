@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/history.dart';
@@ -18,11 +19,17 @@ import '../models/profile.dart';
 /// empty fallback) so startup never crashes.
 class ProgressStore {
   ProgressStore({Future<Directory> Function()? baseDirectory})
-    : _baseDirectory = baseDirectory ?? _defaultBase;
+    : _customBase = baseDirectory != null,
+      _baseDirectory = baseDirectory ?? _defaultBase;
 
+  final bool _customBase;
   final Future<Directory> Function() _baseDirectory;
+  final Map<String, Map<String, dynamic>> _memoryStore = {};
+  bool _useMemoryFallback = false;
 
   static const formatVersion = 1;
+
+  bool get _isMemoryOnly => (!_customBase && kIsWeb) || _useMemoryFallback;
 
   static Future<Directory> _defaultBase() async =>
       Directory('${(await getApplicationSupportDirectory()).path}/dysgraphia');
@@ -120,10 +127,23 @@ class ProgressStore {
   );
 
   Future<void> deleteHistory(String profileId) async {
-    final f = await _file('history_$profileId.json');
-    if (await f.exists()) await f.delete();
-    final bak = File('${f.path}.bak');
-    if (await bak.exists()) await bak.delete();
+    final name = 'history_$profileId.json';
+    if (_isMemoryOnly) {
+      _memoryStore.remove(name);
+      return;
+    }
+    try {
+      final f = await _file(name);
+      if (await f.exists()) await f.delete();
+      final bak = File('${f.path}.bak');
+      if (await bak.exists()) await bak.delete();
+    } on MissingPluginException {
+      _useMemoryFallback = true;
+      _memoryStore.remove(name);
+    } on UnsupportedError {
+      _useMemoryFallback = true;
+      _memoryStore.remove(name);
+    }
   }
 
   /// Migrates older `profiles.json` payloads (including unversioned v0 files)
@@ -161,7 +181,30 @@ class ProgressStore {
   }
 
   Future<Map<String, dynamic>?> _readWithRecovery(String name) async {
-    final f = await _file(name);
+    if (_isMemoryOnly) {
+      final mem = _memoryStore[name];
+      return mem == null ? null : Map<String, dynamic>.from(mem);
+    }
+
+    final File f;
+    try {
+      f = await _file(name);
+    } on MissingPluginException catch (e) {
+      debugPrint(
+        'ProgressStore: path_provider unavailable ($e); using memory store.',
+      );
+      _useMemoryFallback = true;
+      final mem = _memoryStore[name];
+      return mem == null ? null : Map<String, dynamic>.from(mem);
+    } on UnsupportedError catch (e) {
+      debugPrint(
+        'ProgressStore: filesystem unavailable ($e); using memory store.',
+      );
+      _useMemoryFallback = true;
+      final mem = _memoryStore[name];
+      return mem == null ? null : Map<String, dynamic>.from(mem);
+    }
+
     final bak = File('${f.path}.bak');
 
     if (await f.exists()) {
@@ -202,14 +245,26 @@ class ProgressStore {
   /// `.bak`, then renames `.tmp` over the target so a crash mid-write never
   /// leaves a half-written file.
   Future<void> _write(String name, Map<String, dynamic> json) async {
-    final f = await _file(name);
-    final tmp = File('${f.path}.tmp');
-    final bak = File('${f.path}.bak');
-    await tmp.writeAsString(jsonEncode(json), flush: true);
-    if (await f.exists()) {
-      await f.copy(bak.path);
+    if (_isMemoryOnly) {
+      _memoryStore[name] = Map<String, dynamic>.from(json);
+      return;
     }
-    await tmp.rename(f.path);
+    try {
+      final f = await _file(name);
+      final tmp = File('${f.path}.tmp');
+      final bak = File('${f.path}.bak');
+      await tmp.writeAsString(jsonEncode(json), flush: true);
+      if (await f.exists()) {
+        await f.copy(bak.path);
+      }
+      await tmp.rename(f.path);
+    } on MissingPluginException {
+      _useMemoryFallback = true;
+      _memoryStore[name] = Map<String, dynamic>.from(json);
+    } on UnsupportedError {
+      _useMemoryFallback = true;
+      _memoryStore[name] = Map<String, dynamic>.from(json);
+    }
   }
 }
 

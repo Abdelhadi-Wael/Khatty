@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../i18n/app_language.dart';
 import '../utils/time.dart';
+import 'assessment_state.dart';
 
 enum Hand { left, right }
 
@@ -16,6 +17,8 @@ class Profile {
     this.researchCode,
     this.readAloud = false,
     this.sounds = true,
+    this.basicInfo = ChildBasicInfo.empty,
+    this.assessment = ChildAssessmentState.emptyCompleted,
     DateTime? createdAt,
   }) : createdAt = utcMillis(createdAt ?? DateTime.now());
 
@@ -28,6 +31,8 @@ class Profile {
     String? researchCode,
     bool readAloud = false,
     bool sounds = true,
+    ChildBasicInfo basicInfo = ChildBasicInfo.empty,
+    ChildAssessmentState assessment = ChildAssessmentState.emptyCompleted,
   }) => Profile(
     id: newId(),
     name: name,
@@ -37,6 +42,8 @@ class Profile {
     researchCode: researchCode,
     readAloud: readAloud,
     sounds: sounds,
+    basicInfo: basicInfo,
+    assessment: assessment,
   );
 
   final String id;
@@ -60,6 +67,8 @@ class Profile {
 
   /// Play sound effects (stars, finishing, a gentle "try again").
   final bool sounds;
+  final ChildBasicInfo basicInfo;
+  final ChildAssessmentState assessment;
   final DateTime createdAt;
 
   Profile copyWith({
@@ -70,6 +79,8 @@ class Profile {
     String? Function()? researchCode,
     bool? readAloud,
     bool? sounds,
+    ChildBasicInfo? basicInfo,
+    ChildAssessmentState? assessment,
   }) => Profile(
     id: id,
     name: name ?? this.name,
@@ -79,6 +90,8 @@ class Profile {
     researchCode: researchCode != null ? researchCode() : this.researchCode,
     readAloud: readAloud ?? this.readAloud,
     sounds: sounds ?? this.sounds,
+    basicInfo: basicInfo ?? this.basicInfo,
+    assessment: assessment ?? this.assessment,
     createdAt: createdAt,
   );
 
@@ -91,6 +104,8 @@ class Profile {
     'researchCode': researchCode,
     'readAloud': readAloud,
     'sounds': sounds,
+    'basicInfo': basicInfo.toJson(),
+    'assessment': assessment.toJson(),
     'createdAt': createdAt.toIso8601String(),
   };
 
@@ -104,6 +119,16 @@ class Profile {
     // Older files have no audio settings: read-aloud off, sounds on.
     readAloud: j['readAloud'] as bool? ?? false,
     sounds: j['sounds'] as bool? ?? true,
+    basicInfo: ChildBasicInfo.fromJson(
+      j['basicInfo'] is Map
+          ? Map<String, dynamic>.from(j['basicInfo'] as Map)
+          : null,
+    ),
+    assessment: ChildAssessmentState.fromJson(
+      j['assessment'] is Map
+          ? Map<String, dynamic>.from(j['assessment'] as Map)
+          : null,
+    ),
     createdAt: DateTime.parse(j['createdAt'] as String),
   );
 }

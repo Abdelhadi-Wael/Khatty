@@ -1,14 +1,21 @@
+import 'dart:convert';
+
 import 'package:dysgraphia_app/app.dart';
+import 'package:dysgraphia_app/core/i18n/app_language.dart';
 import 'package:dysgraphia_app/core/models/guide_geometry.dart';
 import 'package:dysgraphia_app/core/models/history.dart';
 import 'package:dysgraphia_app/core/models/profile.dart';
 import 'package:dysgraphia_app/core/models/stroke.dart';
 import 'package:dysgraphia_app/core/state/app_data.dart';
 import 'package:dysgraphia_app/core/storage/progress_store.dart';
+import 'package:dysgraphia_app/features/auth/auth_api.dart';
+import 'package:dysgraphia_app/features/auth/auth_session.dart';
 import 'package:dysgraphia_app/features/exercises/trace/trace_view.dart';
 import 'package:dysgraphia_app/features/templates/warmup_shapes.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Keeps everything in memory, so widget tests need no real files.
@@ -35,13 +42,61 @@ class MemoryStore extends ProgressStore {
   Future<void> deleteHistory(String id) async => histories.remove(id);
 }
 
+class _EnglishAppLanguage extends AppLanguageNotifier {
+  @override
+  AppLanguage build() => AppLanguage.en;
+}
+
+AuthApiClient _mockAuthClient() {
+  return AuthApiClient(
+    baseUrl: 'http://localhost:3036',
+    client: MockClient((req) async {
+      switch (req.url.path) {
+        case '/api/auth/register':
+          return http.Response(
+            jsonEncode({'message': 'User registered successfully.'}),
+            201,
+          );
+        case '/api/auth/verify-email':
+          return http.Response(
+            jsonEncode({'message': 'Email verified successfully.'}),
+            200,
+          );
+        case '/api/auth/login':
+          return http.Response(
+            jsonEncode({
+              'accessToken': 'jwt-token',
+              'user': {
+                'id': 'u1',
+                'username': 'sara_parent',
+                'email': 'parent@example.com',
+                'role': 'user',
+              },
+            }),
+            200,
+          );
+        case '/api/auth/refresh-token':
+          return http.Response(jsonEncode({'message': 'No token'}), 401);
+        case '/api/app/bootstrap':
+          return http.Response(jsonEncode({'message': 'Not found'}), 404);
+        default:
+          return http.Response(jsonEncode({'message': 'OK'}), 200);
+      }
+    }),
+  );
+}
+
 Future<void> _launch(WidgetTester tester, MemoryStore store) async {
   tester.view.physicalSize = const Size(1280, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [progressStoreProvider.overrideWithValue(store)],
+      overrides: [
+        progressStoreProvider.overrideWithValue(store),
+        appLanguageProvider.overrideWith(_EnglishAppLanguage.new),
+        authApiProvider.overrideWithValue(_mockAuthClient()),
+      ],
       child: const DysgraphiaApp(),
     ),
   );
@@ -140,7 +195,7 @@ void main() {
     final store = MemoryStore();
     await _launch(tester, store);
 
-    // First-run onboarding: OB-01 -> OB-02 -> OB-03 -> Consent -> Setup -> Hand-Over.
+    // First-run onboarding: OB-01 -> OB-02 -> OB-03 -> Auth -> Consent -> Setup -> Assessment -> Hand-Over.
     expect(find.text('Welcome to Khatty!'), findsOneWidget);
     await _tapText(tester, 'Next');
     await tester.pumpAndSettle();
@@ -149,6 +204,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Calm insights for parents'), findsOneWidget);
     await _tapText(tester, 'Get started');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('auth-submit')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('auth-name')), 'sara_parent');
+    await tester.enterText(
+      find.byKey(const Key('auth-email')),
+      'parent@example.com',
+    );
+    await tester.enterText(find.byKey(const Key('auth-password')), 'Pass1234');
+    await tester.enterText(
+      find.byKey(const Key('auth-confirm-password')),
+      'Pass1234',
+    );
+    await _tapText(tester, 'Create account');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('verify-token-input')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('verify-token-input')), 'tok1');
+    await _tapText(tester, 'Verify account');
     await tester.pumpAndSettle();
 
     expect(find.text('Before we begin'), findsOneWidget);
@@ -173,6 +247,11 @@ void main() {
     expect(find.text('Input detected'), findsOneWidget);
 
     await _tapText(tester, 'Save & continue');
+    await tester.pumpAndSettle();
+
+    // Initial assessment screen -> skip to Hand-over.
+    expect(find.text('Initial assessment'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('assessment-skip')));
     await tester.pumpAndSettle();
 
     // Hand-over screen before entering Child Mode.
@@ -412,9 +491,10 @@ void main() {
       expect(find.text('Hi, Nora!'), findsOneWidget);
 
       await _openParentSettings(tester);
-      await tester.tap(find.text('Switch person'));
+      await tester.tap(find.byKey(const Key('settings-switch-or-add')));
       await tester.pumpAndSettle();
       expect(find.text("Who's practising?"), findsOneWidget);
+      expect(find.byKey(const Key('picker-auth')), findsNothing);
 
       // Manage profiles directly from the picker (behind the Parent Gate).
       await tester.tap(find.byKey(const Key('picker-manage-profiles')));
@@ -443,18 +523,13 @@ void main() {
     expect(find.text('Hi, Sami!'), findsOneWidget);
 
     await _openParentSettings(tester);
-    await tester.tap(find.text('Add someone'));
+    await tester.tap(find.byKey(const Key('settings-switch-or-add')));
     await tester.pumpAndSettle();
-    expect(find.text('Welcome to Khatty!'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('onboarding-skip')));
-    await tester.pumpAndSettle();
-    await _tapText(tester, 'Agree & continue');
+    expect(find.text("Who's practising?"), findsOneWidget);
+    await tester.tap(find.byKey(const Key('add-profile')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('profile-name')), 'Lina');
-    await _tapText(tester, 'Save & continue');
-    await tester.pumpAndSettle();
-    expect(find.text('Ready to play?'), findsOneWidget);
-    await _tapText(tester, "Ready, let's start!");
+    await _tapText(tester, 'Add');
     await tester.pumpAndSettle();
     expect(store.profiles.map((p) => p.name), ['Sami', 'Lina']);
 

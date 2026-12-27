@@ -3,32 +3,50 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/l10n.dart';
+import '../../core/models/assessment_state.dart';
 import '../../core/models/profile.dart';
 import '../../core/state/app_data.dart';
 import '../../core/theme/khatty_theme.dart';
 import '../../core/widgets/khatty_components.dart';
 import '../../core/widgets/khatty_mascot.dart';
+import '../assessment/assessment_report_page.dart';
+import '../assessment/assessment_review_page.dart';
+import '../assessment/initial_assessment_page.dart';
+import '../auth/auth_page.dart';
+import '../auth/auth_session.dart';
 import '../profiles/profile_form_page.dart';
 import 'consent_page.dart';
 import 'hand_over_page.dart';
 
-enum _OnboardingStage { welcome, consent, profile, handOver }
+enum _OnboardingStage {
+  welcome,
+  auth,
+  consent,
+  profile,
+  assessment,
+  review,
+  handOver,
+}
 
-/// Complete first-run flow matching Figma `02 — Splash, Onboarding, Parent App & Hand-Over`:
-/// 1. `OB-01`..`OB-03` 3-slide welcome carousel
-/// 2. `S-02_Consent` privacy & non-diagnostic notice
-/// 3. `S-03_ChildProfile_Setup` profile creation + live stylus/finger test
-/// 4. `S-04_HandOver` calm parent-to-child hand-over before entering Games Hub
+/// Complete first-run (and "Add child" from Settings) flow.
 class OnboardingFlowPage extends ConsumerStatefulWidget {
-  const OnboardingFlowPage({super.key});
+  const OnboardingFlowPage({super.key, this.startAtChildSetup = false});
+
+  /// When true (adding another child while already signed in), jumps straight
+  /// to child profile setup without repeating welcome slides or login.
+  final bool startAtChildSetup;
 
   @override
   ConsumerState<OnboardingFlowPage> createState() => _OnboardingFlowPageState();
 }
 
 class _OnboardingFlowPageState extends ConsumerState<OnboardingFlowPage> {
-  var _stage = _OnboardingStage.welcome;
+  late _OnboardingStage _stage = widget.startAtChildSetup
+      ? _OnboardingStage.profile
+      : _OnboardingStage.welcome;
   var _slide = 0;
+  var _authTab = AuthTab.register;
+  var _assessmentCompleted = false;
   Profile? _draftProfile;
 
   static List<_SlideData> _slidesFor(L10n l) => [
@@ -68,7 +86,10 @@ class _OnboardingFlowPageState extends ConsumerState<OnboardingFlowPage> {
     if (_slide < 2) {
       setState(() => _slide++);
     } else {
-      setState(() => _stage = _OnboardingStage.consent);
+      setState(() {
+        _authTab = AuthTab.register;
+        _stage = _OnboardingStage.auth;
+      });
     }
   }
 
@@ -76,11 +97,48 @@ class _OnboardingFlowPageState extends ConsumerState<OnboardingFlowPage> {
     if (_slide > 0) setState(() => _slide--);
   }
 
+  void _handlePostAuth() {
+    final auth = ref.read(authSessionProvider);
+    final profiles = ref.read(appDataProvider).value?.profiles ?? const [];
+    if (profiles.isNotEmpty) {
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).popUntil((r) => r.isFirst);
+      }
+      return;
+    }
+    setState(() {
+      _stage = (auth.user?.consentAccepted ?? false)
+          ? _OnboardingStage.profile
+          : _OnboardingStage.consent;
+    });
+  }
+
   Future<void> _finish() async {
     final profile = _draftProfile;
     if (profile == null) return;
     final navigator = Navigator.of(context);
-    await ref.read(appDataProvider.notifier).addProfile(profile);
+    final exists =
+        ref
+            .read(appDataProvider)
+            .value
+            ?.profiles
+            .any((p) => p.id == profile.id) ??
+        false;
+    if (exists) {
+      await ref
+          .read(appDataProvider.notifier)
+          .saveAssessmentProgress(profile.id, onboardingCompleted: true);
+    } else {
+      await ref
+          .read(appDataProvider.notifier)
+          .addProfile(
+            profile.copyWith(
+              assessment: profile.assessment.copyWith(
+                onboardingCompleted: true,
+              ),
+            ),
+          );
+    }
     if (mounted && navigator.canPop()) navigator.pop();
   }
 
@@ -88,23 +146,73 @@ class _OnboardingFlowPageState extends ConsumerState<OnboardingFlowPage> {
   Widget build(BuildContext context) {
     return switch (_stage) {
       _OnboardingStage.welcome => _buildWelcome(context),
-      _OnboardingStage.consent => ConsentPage(
-        onAgree: () => setState(() => _stage = _OnboardingStage.profile),
+      _OnboardingStage.auth => AuthPage(
+        initialTab: _authTab,
         onBack: () => setState(() => _stage = _OnboardingStage.welcome),
+        onLogin: _handlePostAuth,
+        onRegister: _handlePostAuth,
+      ),
+      _OnboardingStage.consent => ConsentPage(
+        onAgree: () async {
+          await ref.read(authSessionProvider.notifier).acceptConsent();
+          if (mounted) setState(() => _stage = _OnboardingStage.profile);
+        },
+        onBack: () => setState(() {
+          _authTab = AuthTab.register;
+          _stage = _OnboardingStage.auth;
+        }),
       ),
       _OnboardingStage.profile => ProfileFormPage(
         firstRun: true,
         initialDraft: _draftProfile,
-        onDraftReady: (profile) => setState(() {
-          _draftProfile = profile;
+        onDraftReady: (profile) async {
+          final created = profile.copyWith(
+            assessment: ChildAssessmentState.emptyInOnboarding,
+          );
+          await ref.read(appDataProvider.notifier).addProfile(created);
+          if (mounted) {
+            setState(() {
+              _draftProfile = created;
+              _stage = _OnboardingStage.assessment;
+            });
+          }
+        },
+        onBack: widget.startAtChildSetup
+            ? () => Navigator.of(context).maybePop()
+            : () => setState(() => _stage = _OnboardingStage.consent),
+      ),
+      _OnboardingStage.assessment => InitialAssessmentPage(
+        profile: _draftProfile!,
+        onBack: () => setState(() => _stage = _OnboardingStage.profile),
+        onSkip: () => setState(() {
+          _assessmentCompleted = false;
           _stage = _OnboardingStage.handOver;
         }),
-        onBack: () => setState(() => _stage = _OnboardingStage.consent),
+        onComplete: (completedProfile) => setState(() {
+          _draftProfile = completedProfile;
+          _assessmentCompleted = true;
+          _stage = _OnboardingStage.review;
+        }),
+      ),
+      _OnboardingStage.review => AssessmentReviewPage(
+        profile: _draftProfile!,
+        onFinished: () {
+          if (mounted) setState(() => _stage = _OnboardingStage.handOver);
+        },
       ),
       _OnboardingStage.handOver => HandOverPage(
         profile: _draftProfile!,
         onStart: _finish,
-        onBack: () => setState(() => _stage = _OnboardingStage.profile),
+        onViewReport: _assessmentCompleted
+            ? () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AssessmentReportPage(profile: _draftProfile!),
+                ),
+              )
+            : null,
+        onBack: _assessmentCompleted
+            ? null
+            : () => setState(() => _stage = _OnboardingStage.assessment),
       ),
     };
   }
@@ -147,8 +255,10 @@ class _OnboardingFlowPageState extends ConsumerState<OnboardingFlowPage> {
                     ],
                     TextButton(
                       key: const Key('onboarding-skip'),
-                      onPressed: () =>
-                          setState(() => _stage = _OnboardingStage.consent),
+                      onPressed: () => setState(() {
+                        _authTab = AuthTab.login;
+                        _stage = _OnboardingStage.auth;
+                      }),
                       child: Text(l.skip),
                     ),
                   ],
@@ -215,6 +325,29 @@ class _OnboardingFlowPageState extends ConsumerState<OnboardingFlowPage> {
                     minimumSize: const Size.fromHeight(56),
                   ),
                   child: Text(isLast ? l.t('Get started', 'هيا نبدأ') : l.next),
+                ),
+                const SizedBox(height: 10),
+                Center(
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        l.t('Already have an account? ', 'لديك حساب؟ '),
+                        style: text.bodyMedium?.copyWith(
+                          color: KhattyColors.textMuted,
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('onboarding-login'),
+                        onPressed: () => setState(() {
+                          _authTab = AuthTab.login;
+                          _stage = _OnboardingStage.auth;
+                        }),
+                        child: Text(l.t('Log in', 'تسجيل الدخول')),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -318,8 +451,8 @@ class _SlideArt extends StatelessWidget {
                 const SizedBox(height: 10),
                 KhattyPillBadge(
                   label: l.t(
-                    'Data stays on device',
-                    'البيانات محفوظة على جهازك',
+                    'Saved safely to your account',
+                    'بياناتك محفوظة بأمان في حسابك',
                   ),
                   icon: Icons.verified_user_outlined,
                   background: KhattyColors.surfaceCard,

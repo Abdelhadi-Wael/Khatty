@@ -10,9 +10,12 @@ import '../../core/state/app_data.dart';
 import '../../core/theme/khatty_theme.dart';
 import '../../core/widgets/khatty_chrome.dart';
 import '../../core/widgets/khatty_components.dart';
+import '../assessment/assessment_report_page.dart';
+import '../assessment/initial_assessment_page.dart';
+import '../auth/auth_page.dart';
+import '../auth/auth_session.dart';
 import '../dev/dev_tools_page.dart';
 import '../onboarding/consent_page.dart';
-import '../onboarding/onboarding_flow_page.dart';
 import '../profiles/profile_avatar.dart';
 import '../profiles/profile_form_page.dart';
 
@@ -179,11 +182,21 @@ class SettingsPage extends ConsumerWidget {
                         child: Column(
                           children: [
                             ListTile(
+                              key: const Key('settings-switch-or-add'),
                               leading: const Icon(
                                 Icons.switch_account_outlined,
                               ),
                               title: Text(
-                                l.t('Switch person', 'تبديل المتعلم'),
+                                l.t(
+                                  'Switch or add learner',
+                                  'تبديل أو إضافة متعلم',
+                                ),
+                              ),
+                              subtitle: Text(
+                                l.t(
+                                  'Switch child, add new, or delete a profile',
+                                  'التبديل بين الأطفال أو إضافة أو حذف ملف',
+                                ),
                               ),
                               trailing: const Icon(Icons.chevron_right_rounded),
                               onTap: () {
@@ -194,10 +207,104 @@ class SettingsPage extends ConsumerWidget {
                             ),
                             const Divider(height: 1),
                             ListTile(
-                              leading: const Icon(Icons.person_add_alt),
-                              title: Text(l.t('Add someone', 'إضافة متعلم')),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => push(const OnboardingFlowPage()),
+                              key: const Key('settings-initial-assessment'),
+                              leading: const Icon(Icons.assignment_outlined),
+                              title: Text(
+                                l.t('Initial assessment', 'التقييم الأولي'),
+                              ),
+                              subtitle: p.assessment.isSubmitted
+                                  ? Text(
+                                      l.t(
+                                        'Completed · Tap to view report',
+                                        'مكتمل · التقرير جاهز',
+                                      ),
+                                    )
+                                  : p.assessment.completedSteps > 0
+                                  ? Text(
+                                      l.t(
+                                        '${p.assessment.completedSteps} of 4 completed',
+                                        'مكتمل ${p.assessment.completedSteps} من ٤',
+                                      ),
+                                    )
+                                  : null,
+                              trailing: p.assessment.isSubmitted
+                                  ? FilledButton.tonal(
+                                      key: const Key(
+                                        'settings-view-assessment-report',
+                                      ),
+                                      onPressed: () => push(
+                                        AssessmentReportPage(profile: p),
+                                      ),
+                                      child: Text(
+                                        l.t('View report', 'عرض التقرير'),
+                                      ),
+                                    )
+                                  : const Icon(Icons.chevron_right_rounded),
+                              onTap: () => push(
+                                p.assessment.isSubmitted
+                                    ? AssessmentReportPage(profile: p)
+                                    : InitialAssessmentPage(profile: p),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              key: const Key('settings-account-auth'),
+                              leading: const Icon(
+                                Icons.account_circle_outlined,
+                              ),
+                              title: Text(
+                                ref.watch(authSessionProvider).isAuthenticated
+                                    ? ref
+                                          .watch(authSessionProvider)
+                                          .user!
+                                          .username
+                                    : l.t(
+                                        'Account & sign in',
+                                        'الحساب وتسجيل الدخول',
+                                      ),
+                              ),
+                              subtitle:
+                                  ref.watch(authSessionProvider).isAuthenticated
+                                  ? Text(
+                                      ref
+                                          .watch(authSessionProvider)
+                                          .user!
+                                          .email,
+                                    )
+                                  : null,
+                              trailing:
+                                  ref.watch(authSessionProvider).isAuthenticated
+                                  ? TextButton(
+                                      key: const Key('settings-logout'),
+                                      onPressed: () async {
+                                        await ref
+                                            .read(authSessionProvider.notifier)
+                                            .logout();
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  l.t(
+                                                    'Logged out.',
+                                                    'تم تسجيل الخروج.',
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                      },
+                                      child: Text(
+                                        l.t('Log out', 'تسجيل الخروج'),
+                                        style: const TextStyle(
+                                          color: KhattyColors.riskHigh,
+                                        ),
+                                      ),
+                                    )
+                                  : const Icon(Icons.chevron_right_rounded),
+                              onTap:
+                                  ref.watch(authSessionProvider).isAuthenticated
+                                  ? null
+                                  : () => push(const AuthPage()),
                             ),
                           ],
                         ),
@@ -345,7 +452,7 @@ class SettingsPage extends ConsumerWidget {
                                   Text(
                                     l.t(
                                       AppInfo.privacySummary,
-                                      'تبقى جميع البيانات والرسومات محفوظة على هذا الجهاز فقط.',
+                                      'تُحفظ ملفات الأطفال وإجابات التقييم وسجل التمرين في حسابك لتكمل من حيث توقفت في أي وقت.',
                                     ),
                                   ),
                                 ],

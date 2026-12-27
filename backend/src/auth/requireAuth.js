@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "./helpers.js";
 
 // Protects a route: expects "Authorization: Bearer <accessToken>".
 // On success sets req.user = { id, role }.
@@ -11,7 +12,7 @@ export default function requireAuth(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const payload = jwt.verify(token, getJwtSecret());
     req.user = { id: payload.sub, role: payload.role };
     return next();
   } catch {

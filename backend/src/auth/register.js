@@ -1,9 +1,52 @@
-import { getRandomToken, sendEmail, hash } from "./helpers.js";
+import {
+  buildActionLink,
+  generateOtpCode,
+  hash,
+  sendEmail,
+} from "./helpers.js";
 import User from "../models/user.js";
 import bcrypt from "bcryptjs";
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function buildVerifyEmailHtml(username, verifyCode, verifyLink) {
+  return `<!DOCTYPE html>
+    <html lang="ar" dir="rtl">
+        <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Khatty - Verify your email</title>
+        </head>
+        <body style="margin:0; padding:24px 12px; background:#FAF8F5; font-family:Arial,Helvetica,sans-serif; color:#1B1C1A;">
+            <div style="width:100%; max-width:560px; margin:0 auto; padding:32px; background:#FFFFFF; border:1px solid #D8D6D2; border-radius:16px;">
+                <h1 style="margin:0 0 8px; font-size:24px; line-height:34px; color:#1F3A5F;">تأكيد البريد الإلكتروني | Verify Your Email</h1>
+                <p style="margin:0 0 10px; font-size:15px;">مرحباً ${username}،</p>
+                <p style="margin:0 0 20px; font-size:14px; line-height:22px; color:#5B5F64;">
+                  أهلاً بك في تطبيق خطّي! استخدم رمز التأكيد التالي داخل التطبيق لتفعيل حسابك:
+                </p>
+
+                <div style="margin:20px 0; padding:16px; background:#F0F6FF; border:1px solid #C8DDFC; border-radius:12px; text-align:center;">
+                  <span style="font-size:32px; font-weight:bold; letter-spacing:8px; color:#1E4FA8; direction:ltr; display:inline-block;">${verifyCode}</span>
+                </div>
+
+                <div style="margin:20px 0;">
+                  <a href="${verifyLink}" style="display:block; text-align:center; padding:14px 24px; background:#2F73DA; border-radius:10px; font-size:14px; font-weight:bold; color:#FFFFFF; text-decoration:none;">تأكيد البريد الإلكتروني</a>
+                </div>
+
+                <p style="margin:16px 0 4px; font-size:12px; color:#5B5F64;">صلاحية الرمز ٢٤ ساعة. إذا لم تقم بإنشاء هذا الحساب يمكنك تجاهل هذه الرسالة.</p>
+            </div>
+        </body>
+    </html>`;
+}
+
 const registerUser = async (req, res) => {
-  const { username, email, password } = req.body;
+  const rawUsername = req.body?.username;
+  const rawEmail = req.body?.email;
+  const password = req.body?.password;
+
+  const username = typeof rawUsername === "string" ? rawUsername.trim() : "";
+  const email =
+    typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
 
   if (!username || !email || !password) {
     return res
@@ -11,65 +54,57 @@ const registerUser = async (req, res) => {
       .json({ message: "Username, email, and password are required." });
   }
 
-  const alreadyExists = await User.findOne({ $or: [{ email: email.toLowerCase() }, { username }]});
+  if (!EMAIL_RE.test(email)) {
+    return res
+      .status(400)
+      .json({ message: "Please provide a valid email address." });
+  }
+
+  if (String(password).length < 6) {
+    return res
+      .status(400)
+      .json({ message: "Password must be at least 6 characters long." });
+  }
+
+  // Only email must be unique; multiple accounts may share the same display name.
+  const alreadyExists = await User.findOne({ email });
   if (alreadyExists) {
     return res
       .status(400)
-      .json({ message: "User with this email or username already exists." });
+      .json({ message: "An account with this email already exists." });
   }
 
-  const verifyToken = getRandomToken();
+  const verifyCode = generateOtpCode();
+  const verifyLink = buildActionLink(
+    process.env.FRONTEND_VERIFY_URL,
+    "/verify",
+    verifyCode,
+  );
 
-  await User.create({
+  const created = await User.create({
     username,
-    email: email.toLowerCase(),
-    password: await bcrypt.hash(password, 10),
+    email,
+    password: await bcrypt.hash(String(password), 10),
     isVerified: false,
-    verifyTokenHash: hash(verifyToken),
-    verifyTokenExpires: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours
+    consentAccepted: false,
+    verifyTokenHash: hash(verifyCode),
+    verifyTokenExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
   });
 
-  await sendEmail(
-    email,
-    "Verify your email",
-    `<!DOCTYPE html>
-    <html lang="en">
-        <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Khatty - Verify your email</title>
-        </head>
-        <body style="margin:0; padding:24px 12px; background:#FAF8F5; font-family:Arial,Helvetica,sans-serif; color:#1B1C1A;">
-            <div style="display:flex; flex-direction:column; width:100%; max-width:576px; margin:0 auto;">
-                <div style="padding:32px; background:#FFFFFF; border:1px solid #D8D6D2; border-radius:16px;">
-
-                    <h1 style="margin:0 0 8px; font-size:28px; line-height:36px;">Verify Your Email Address</h1>
-                    <p style="margin:0 0 8px; font-size:14px; line-height:20px;">Hi ${username},</p>
-                    <p style="margin:0 0 24px; font-size:14px; line-height:20px; color:#5B5F64;">
-                      Welcome to Khatty! Please confirm your email address to activate your account and start practicing handwriting.
-                    </p>
-
-                    <div style="display:flex;">
-                      <a href="${process.env.FRONTEND_VERIFY_URL}?token=${verifyToken}" style="flex:1; display:block; text-align:center; padding:14px 24px; background:#13293D; border-radius:8px; font-size:14px; font-weight:bold; color:#FFFFFF; text-decoration:none;">Verify My Email</a>
-                    </div>
-
-                      <p>Button not working? Copy and paste this link into your browser:</p>
-                      <a href="${process.env.FRONTEND_VERIFY_URL}?token=${verifyToken}" style="color:#1F6777; word-break:break-all;">${process.env.FRONTEND_VERIFY_URL}?token=${verifyToken}</a>
-
-                    <div style="padding-top:16px; font-size:12px; line-height:18px; color:#5B5F64;">
-                      <p style="margin:0 0 4px;">This verification link expires in 24 hours.</p>
-                      <p style="margin:0;">If you did not create a Khatty account, you can safely ignore this email.</p>
-                    </div>
-
-                </div>
-            </div>
-        </body>
-    </html>`
-  );
+  try {
+    await sendEmail(
+      email,
+      "Khatty - Verification code | رمز تأكيد الحساب",
+      buildVerifyEmailHtml(username, verifyCode, verifyLink),
+    );
+  } catch (error) {
+    await User.deleteOne({ _id: created._id });
+    throw error;
+  }
 
   return res.status(201).json({
     message:
-      "User registered successfully. Please check your email to verify your account.",
+      "Account created. Please check your email for your 6-digit verification code.",
   });
 };
 
